@@ -6,9 +6,9 @@ import zipfile
 root = Path(__file__).resolve().parents[1]
 out = root / "dist"
 out.mkdir(exist_ok=True)
-manifest = json.loads((root / "manifest.json").read_text())
+manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
 archive = out / f"deepseek-sidebar-{manifest['version']}.zip"
-files = ["manifest.json", "background.js", "shared.js", "content.js",
+files = ["manifest.json", "background.js", "shared.js", "content.js", "selection.js",
          "sidepanel.html", "sidepanel.css", "sidepanel.js", "README.md", "README.en.md",
          "LICENSE", "NOTICE.md", "CONTRIBUTING.md", "SECURITY.md", "CHANGELOG.md",
          "docs/PRIVACY.md", "docs/ARCHITECTURE.md", "docs/TESTING.md",

@@ -1,9 +1,10 @@
 import {
-  MAX_QUEUE_LENGTH, STATE_KEY, MENU_ID, normalizeSelection,
+  MAX_QUEUE_LENGTH, QUOTE_LIMIT_KEY, quoteLimitOrDefault, STATE_KEY, MENU_ID, normalizeSelection,
   createEmbedRule, readActiveSelection, DEEPSEEK_URL,
 } from "./shared.js";
 
 const panelPorts = new Map();
+const selectionTabsByWindow = new Map();
 let mutation = Promise.resolve();
 
 function serialized(task) {
@@ -21,6 +22,13 @@ function post(port, message) {
   try { port.postMessage(message); } catch { /* Disconnected panel. */ }
 }
 
+function updatePageSelection(tabId, enabled) {
+  if (!Number.isInteger(tabId)) return;
+  void chrome.tabs.sendMessage(tabId, {
+    type: enabled ? "SELECTION_ACTIVE" : "SELECTION_DISABLED",
+  }).catch(() => {});
+}
+
 async function publish(windowId, state) {
   for (const port of panelPorts.get(windowId) ?? []) {
     post(port, {
@@ -35,7 +43,7 @@ async function publish(windowId, state) {
   await chrome.action.setBadgeText({ text: error ? "!" : count ? String(count) : "" });
   await chrome.action.setTitle({
     title: error ? "DeepSeek 小副屏：" + error :
-      count ? "DeepSeek 小副屏：" + count + " 段文字待添加，请在侧栏登录并打开对话" :
+      count ? "DeepSeek 小副屏：" + count + " 段引用待发送，请在侧栏输入框上方查看" :
       "打开 DeepSeek 小副屏",
   });
 }
@@ -43,9 +51,16 @@ async function publish(windowId, state) {
 function changeState(windowId, update) {
   return serialized(async () => {
     const state = await getState();
-    update(state);
+    await update(state);
     await chrome.storage.session.set({ [STATE_KEY]: state });
     await publish(windowId, state);
+  });
+}
+
+function clearQuotes(windowId) {
+  return changeState(windowId, (state) => {
+    delete state.queues[windowId];
+    delete state.notices[windowId];
   });
 }
 
@@ -64,10 +79,12 @@ function openPanel(windowId) {
 
 async function enqueue(windowId, selection) {
   const text = normalizeSelection(selection);
-  await changeState(windowId, (state) => {
+  await changeState(windowId, async (state) => {
+    const settings = await chrome.storage.local.get(QUOTE_LIMIT_KEY);
+    const quoteLimit = quoteLimitOrDefault(settings[QUOTE_LIMIT_KEY]);
     const entries = state.queues[windowId] ?? [];
-    if (entries.length >= MAX_QUEUE_LENGTH) {
-      throw new Error("已有 20 段文字待添加，请在侧栏登录并打开对话，或清空待添加文字。");
+    if (entries.length >= quoteLimit) {
+      throw new Error(`当前窗口已有 ${entries.length} 条引用，上限为 ${quoteLimit} 条。请先移除或发送引用。`);
     }
     state.queues[windowId] = [
       ...entries,
@@ -123,8 +140,8 @@ chrome.runtime.onInstalled.addListener(() => {
     });
     for (const [id, title] of [
       ["open-deepseek-tab", "在新标签页打开 DeepSeek"],
-      ["retry-deepseek-queue", "重试添加"],
-      ["clear-deepseek-queue", "清空当前窗口待添加文字"],
+      ["retry-deepseek-queue", "重新显示引用"],
+      ["clear-deepseek-queue", "清空当前窗口引用"],
     ]) chrome.contextMenus.create({ id, title, contexts: ["action"] });
   })().catch(console.error);
 });
@@ -139,10 +156,7 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   } else if (info.menuItemId === "open-deepseek-tab") {
     void chrome.tabs.create({ url: DEEPSEEK_URL }).catch(console.error);
   } else if (info.menuItemId === "clear-deepseek-queue") {
-    void changeState(windowId, (state) => {
-      delete state.queues[windowId];
-      delete state.notices[windowId];
-    }).catch(console.error);
+    void clearQuotes(windowId).catch(console.error);
   } else if (info.menuItemId === "retry-deepseek-queue") {
     const opening = openPanel(windowId);
     void Promise.all([opening, changeState(windowId, (state) => {
@@ -151,6 +165,29 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
       for (const port of panelPorts.get(windowId) ?? []) post(port, { type: "RETRY" });
     }).catch((error) => reportError(windowId, error)).catch(console.error);
   }
+});
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type !== "ADD_SELECTION_FROM_PAGE") return;
+  const tab = sender.tab;
+  const sourceUrl = sender.url ?? tab?.url ?? "";
+  if (sender.id !== chrome.runtime.id || !Number.isInteger(tab?.id) ||
+      !Number.isInteger(tab?.windowId) || !/^https?:\/\//i.test(sourceUrl)) {
+    sendResponse({ ok: false, error: "只能从普通网页添加选中文字。" });
+    return;
+  }
+  const windowId = tab.windowId;
+  if (!panelPorts.get(windowId)?.size || selectionTabsByWindow.get(windowId) !== tab.id) {
+    sendResponse({ ok: false, error: "请先在此网页打开 DeepSeek 侧栏。" });
+    return;
+  }
+  void enqueue(windowId, message.text).then(() => {
+    sendResponse({ ok: true });
+  }).catch(async (error) => {
+    await reportError(windowId, error);
+    sendResponse({ ok: false, error: error.message || "添加失败。" });
+  }).catch(console.error);
+  return true;
 });
 
 chrome.commands.onCommand.addListener((command, tab) => {
@@ -171,7 +208,7 @@ chrome.commands.onCommand.addListener((command, tab) => {
 });
 
 chrome.runtime.onConnect.addListener((port) => {
-  // Only our sidepanel may read/acknowledge the selection queue.
+  // Only our sidepanel may read or change the quote queue.
   if (port.name !== "deepseek-sidebar" ||
       port.sender?.id !== chrome.runtime.id ||
       port.sender?.url !== chrome.runtime.getURL("sidepanel.html")) {
@@ -183,13 +220,18 @@ chrome.runtime.onConnect.addListener((port) => {
     if (windowId !== undefined) {
       const ports = panelPorts.get(windowId);
       ports?.delete(port);
-      if (!ports?.size) panelPorts.delete(windowId);
+      if (!ports?.size) {
+        panelPorts.delete(windowId);
+        updatePageSelection(selectionTabsByWindow.get(windowId), false);
+        selectionTabsByWindow.delete(windowId);
+      }
     }
   });
   port.onMessage.addListener((message) => {
     void (async () => {
       if (message.type === "REGISTER") {
         if (windowId !== undefined || !Number.isInteger(message.windowId)) return;
+        await configured;
         await chrome.windows.get(message.windowId);
         windowId = message.windowId;
         const ports = panelPorts.get(windowId) ?? new Set();
@@ -199,23 +241,46 @@ chrome.runtime.onConnect.addListener((port) => {
         return;
       }
       if (windowId === undefined) return;
-      if (message.type === "ACK") {
+      if (message.type === "CLEAR_QUOTES") {
+        await clearQuotes(windowId);
+      } else if (message.type === "REMOVE_QUOTE") {
+        if (typeof message.id !== "string") return;
         await changeState(windowId, (state) => {
           const entries = state.queues[windowId] ?? [];
           state.queues[windowId] = entries.filter(({ id }) => id !== message.id);
           delete state.notices[windowId];
         });
+      } else if (message.type === "CONSUME_QUOTES") {
+        if (!Array.isArray(message.ids) || message.ids.length > MAX_QUEUE_LENGTH ||
+            !message.ids.every((id) => typeof id === "string")) return;
+        const consumed = new Set(message.ids);
+        await changeState(windowId, (state) => {
+          const entries = state.queues[windowId] ?? [];
+          state.queues[windowId] = entries.filter(({ id }) => !consumed.has(id));
+          delete state.notices[windowId];
+        });
       } else if (message.type === "ERROR") {
         await reportError(windowId, new Error(String(message.error || "添加失败。").slice(0, 512)));
+      } else if (message.type === "ACTIVE_TAB") {
+        const nextTabId = Number.isInteger(message.tabId) ? message.tabId : undefined;
+        const previousTabId = selectionTabsByWindow.get(windowId);
+        if (previousTabId !== nextTabId) updatePageSelection(previousTabId, false);
+        if (nextTabId === undefined) {
+          selectionTabsByWindow.delete(windowId);
+          return;
+        }
+        const tab = await chrome.tabs.get(nextTabId);
+        if (tab.windowId !== windowId || !/^https?:\/\//i.test(tab.url ?? "")) return;
+        selectionTabsByWindow.set(windowId, nextTabId);
+        updatePageSelection(nextTabId, true);
       }
     })().catch((error) => reportError(windowId, error)).catch(console.error);
   });
 });
 
 chrome.windows.onRemoved.addListener((windowId) => {
+  updatePageSelection(selectionTabsByWindow.get(windowId), false);
+  selectionTabsByWindow.delete(windowId);
   panelPorts.delete(windowId);
-  void changeState(windowId, (state) => {
-    delete state.queues[windowId];
-    delete state.notices[windowId];
-  }).catch(console.error);
+  void clearQuotes(windowId).catch(console.error);
 });

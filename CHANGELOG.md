@@ -4,6 +4,18 @@ Notable changes are documented here. Version numbers follow Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+- Show the active page title and URL, and capture selections as removable quote cards above the official composer while the panel is open.
+- Add controls for automatic capture, selection notices, the per-window limit (1–20, default 20) and clearing all quotes in the current window.
+
+### Changed
+- Merge remaining quotes with the user's draft only on an explicit send action; remove submitted quotes when the website clears its composer.
+- Request HTTP and HTTPS site access to display active page details and listen for selections in the active tab.
+
+### Fixed
+- Avoid posting bridge messages to the iframe before the DeepSeek page has loaded.
+- Wait for the extension's embedding rule before starting the iframe request.
+
 ## [1.0.4]
 
 ### Changed

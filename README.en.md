@@ -25,12 +25,13 @@ Open the official DeepSeek web app in Chrome's native side panel while reading, 
 DeepSeek Sidebar opens **[chat.deepseek.com](https://chat.deepseek.com/)** in Chrome's native side panel. It uses the website's chat interface and requires no API key. Accounts, models, history, and messaging are handled by the official website.
 
 - **Official web app.** View DeepSeek and the current page side by side.
-- **Add selected text.** Use the context menu or a keyboard shortcut to add a selection to the official composer.
-- **Keep existing drafts.** Text is appended in order. Review and edit it before sending; the extension does not send messages automatically.
-- **Pending selections.** Text is stored locally per window until the composer is ready. Right-click the extension icon to retry or clear it.
+- **Selection quote cards.** With the sidebar open, selected text appears above the official composer as a quote card that can be removed individually.
+- **Page identity.** The sidebar header shows the active tab's title and full URL.
+- **Keep existing drafts.** Selecting text does not change the draft. Remaining quotes are merged with it only when you send.
+- **Pending quotes.** Quotes are stored locally per window and can be removed individually or cleared. Sending only uses the quotes present when you submit.
 - **No extension backend or telemetry.** Zero third-party runtime dependencies, with documented permissions and data flow.
 
-**Testing:** The current release has been tested in Chrome for login, messaging, and adding selected text. Automated tests cover draft preservation, no automatic sending, queue isolation, and embedding rules. See [Testing](docs/TESTING.md) for details.
+**Testing:** Core features have prior Chrome usage coverage. Please manually verify quote cards, page identity, and sending using [Testing](docs/TESTING.md). Unit checks cover quote display and removal, draft preservation, send-time merging, no automatic sending, and queue isolation; real-site interaction still requires manual verification.
 
 ## Install
 
@@ -48,21 +49,21 @@ No build step or npm installation is required. Keep the extracted folder in plac
 
 Click the <img src="icons/icon.svg" width="16" height="16" alt="DeepSeek Sidebar icon"> in the toolbar to open the panel. Drag its edge to adjust the width; Chrome settings control which side it appears on.
 
-Select text on a web page, right-click, and choose **添加到 DeepSeek 输入框** (“Add to DeepSeek composer”). Review and edit the text in the composer, then send it yourself.
+Open the sidebar, then select text on a regular web page. After the selection settles, a quote card appears above the DeepSeek composer and the existing draft stays unchanged. Use the gear in the top-right to turn off automatic quote capture or the selection result notice independently. When you send with Enter or the send button, the remaining quotes are merged with your draft. The header shows the active page title and full URL. The extension does not send without your action or read the entire page body.
 
-The default shortcut is **Alt + Shift + D**, or **Option + Shift + D** on macOS. Configure it at `chrome://extensions/shortcuts`. With selected text, it opens the panel and adds the text (without closing an already open panel). Without a selection, it only toggles the panel.
+The default shortcut is **Alt + Shift + D**, or **Option + Shift + D** on macOS. Configure it at `chrome://extensions/shortcuts`. With selected text, it opens the panel and adds a quote (without closing an already open panel). Without a selection, it only toggles the panel.
 
 Chrome 141+ closes only the current window's panel. The Chrome 116–140 compatibility workaround closes this extension's panels in all windows; using the latest Chrome is recommended. Extension-owned menu labels are currently in Simplified Chinese; the web app controls its own language.
 
-Right-click the extension icon to open the official website in a tab, retry pending additions, or clear the current window's queue. The badge shows pending items; **!** indicates an error available in the icon tooltip.
+Right-click the extension icon to open the official website in a tab, show pending quotes again, or clear the current window's quotes. The gear menu also provides one-click clearing for all quotes in the current window. Each card has its own × removal button. The badge shows pending quotes; **!** indicates an error available in the icon tooltip.
 
-Each window accepts up to 20 pending selections of up to 60,000 characters each. Clearing the queue does not erase the official draft, and an already dispatched write may still finish. If text is present despite a timeout, clear rather than retry to avoid duplication.
+The gear menu sets the per-window limit from 1 to 20 quotes (default 20), each up to 60,000 characters. Lowering the limit preserves existing quotes. Clearing quotes does not erase the draft or retract sent messages. The extension removes submitted quotes when the website clears the composer, not on server confirmation. Otherwise it keeps the quotes and restores the draft if the text has not changed. Check the conversation before retrying.
 
 ## Privacy and security
 
-The extension does not collect credentials, create user accounts, or run analytics, ads, or a content proxy. Pending text is stored in local session storage. The website may read text once it is added to the composer, even before you send it. DeepSeek's privacy policy applies to that content.
+The extension does not collect credentials, create user accounts, or run analytics, ads, or a content proxy. Pending quotes are stored in local session storage. Chrome extension messages carry quote text; public window notifications do not. When you send, the extension writes the quotes into the official composer with your draft. DeepSeek can read that text even if submission fails. Its privacy policy applies to content it receives.
 
-Persistent host access is restricted to `chat.deepseek.com`. Selection reading on other pages requires a user action.
+The extension requests HTTP/HTTPS website access so it can detect selections and show page title/URL while the sidebar is open. It dynamically injects its selection listener only into the active tab; switching pages or closing the panel disables it. Chrome shows a broad website-access warning during installation.
 
 **Embedding security:** The extension removes framing restrictions and CSP response headers from matching official-site subframes initiated by this extension. This weakens some protections for those embedded documents. Ordinary top-level tabs are outside the rule's scope. Review the [full permission and privacy documentation](docs/PRIVACY.md) before use.
 
