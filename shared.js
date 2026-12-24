@@ -1,8 +1,13 @@
 export const DEEPSEEK_URL = "https://chat.deepseek.com/";
 export const MAX_SELECTION_LENGTH = 60_000;
 export const MAX_QUEUE_LENGTH = 20;
+export const QUOTE_LIMIT_KEY = "selectionQuoteLimit";
 export const STATE_KEY = "deepseekSidebarState";
 export const MENU_ID = "add-selection-to-deepseek";
+
+export function quoteLimitOrDefault(value) {
+  return Number.isInteger(value) && value >= 1 && value <= MAX_QUEUE_LENGTH ? value : MAX_QUEUE_LENGTH;
+}
 
 export function normalizeSelection(value) {
   const text = typeof value === "string" ? value : "";

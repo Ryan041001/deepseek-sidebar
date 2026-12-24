@@ -1,13 +1,172 @@
-/* Invisible container only. All visible UI belongs to chat.deepseek.com. */
+:root {
+  color-scheme: dark;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background: #111318;
+  color: #e8eaf0;
+}
 html, body {
   width: 100%;
   height: 100%;
   margin: 0;
   overflow: hidden;
 }
+.page-bar {
+  position: relative;
+  z-index: 2;
+  box-sizing: border-box;
+  height: 58px;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  background: #17191f;
+  border-bottom: 1px solid #2b2e37;
+}
+.page-mark {
+  flex: 0 0 27px;
+  width: 27px;
+  height: 27px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: #242a3c;
+  color: #9fb0ff;
+  font-size: 16px;
+}
+.page-details {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+  overflow: hidden;
+}
+#page-title, #page-url {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#page-title { color: #f4f5f8; font-size: 13px; font-weight: 600; line-height: 17px; }
+#page-url { color: #9ba2b2; font-size: 10px; line-height: 14px; }
+.settings-menu { position: relative; flex: none; }
+.settings-trigger {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  border: 1px solid #3a4050;
+  border-radius: 9px;
+  background: #20232b;
+  color: #cbd1dd;
+  cursor: pointer;
+  font-size: 18px;
+  list-style: none;
+}
+.settings-trigger::-webkit-details-marker { display: none; }
+.settings-menu[open] .settings-trigger { border-color: #5367b6; color: #b7c4ff; }
+.settings-trigger:focus-visible,
+.setting-toggle:focus-visible { outline: 2px solid #8799ff; outline-offset: 2px; }
+.settings-panel {
+  position: absolute;
+  z-index: 3;
+  top: calc(100% + 7px);
+  right: 0;
+  width: max-content;
+  min-width: 190px;
+  max-height: calc(100vh - 66px);
+  overflow: auto;
+  padding: 6px;
+  display: grid;
+  gap: 4px;
+  border: 1px solid #343946;
+  border-radius: 12px;
+  background: #1b1e25;
+  box-shadow: 0 10px 30px #0008;
+}
+.setting-toggle {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 18px;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #d7dbe4;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.25;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.setting-toggle:hover { background: #272b35; }
+.setting-state {
+  width: 30px;
+  height: 18px;
+  border-radius: 9px;
+  background: #535967;
+}
+.setting-state::before {
+  content: "";
+  display: block;
+  width: 14px;
+  height: 14px;
+  margin: 2px;
+  border-radius: 50%;
+  background: white;
+}
+.setting-toggle[aria-checked="true"] .setting-state { background: #4d6bfe; }
+.setting-toggle[aria-checked="true"] .setting-state::before { transform: translateX(12px); }
+.setting-toggle:disabled { cursor: wait; opacity: .65; }
+.setting-number {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 9px 10px;
+  color: #d7dbe4;
+  font-size: 12px;
+  line-height: 1.25;
+}
+.setting-cap { color: #9299a8; font-size: 11px; }
+.setting-number input {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  box-sizing: border-box;
+  width: 62px;
+  height: 32px;
+  padding: 4px 9px;
+  border: 1px solid #3a4050;
+  border-radius: 7px;
+  background: #14161b;
+  color: #e8eaf0;
+  font: inherit;
+}
+.setting-number input:focus-visible { outline: 2px solid #8799ff; outline-offset: 2px; }
+.setting-number input:disabled { opacity: .65; }
+.clear-quotes {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 4px;
+  padding: 10px;
+  border: 0;
+  border-top: 1px solid #343946;
+  border-radius: 0 0 8px 8px;
+  background: transparent;
+  color: #f09a91;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.25;
+  text-align: left;
+  cursor: pointer;
+}
+.clear-quotes:hover:not(:disabled) { background: #322426; color: #ffb8b1; }
+.clear-quotes:focus-visible { outline: 2px solid #8799ff; outline-offset: 2px; }
+.clear-quotes:disabled { color: #7e828c; cursor: not-allowed; }
 iframe {
   display: block;
   width: 100%;
-  height: 100%;
+  height: calc(100% - 58px);
   border: 0;
 }

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "DeepSeek 小副屏",
   "version": "1.0.4",
-  "description": "在 Chrome 原生侧边栏使用 DeepSeek 官网，支持将网页选中文字添加到输入框。",
+  "description": "在 Chrome 原生侧边栏使用 DeepSeek；网页划词会显示为可单独删除的引用卡片，发送时与草稿一起提交。",
   "minimum_chrome_version": "116",
   "permissions": [
     "sidePanel",
@@ -13,7 +13,9 @@
     "declarativeNetRequestWithHostAccess"
   ],
   "host_permissions": [
-    "https://chat.deepseek.com/*"
+    "https://chat.deepseek.com/*",
+    "http://*/*",
+    "https://*/*"
   ],
   "background": {
     "service_worker": "background.js",
@@ -43,7 +45,7 @@
         "default": "Alt+Shift+D",
         "mac": "Alt+Shift+D"
       },
-      "description": "将选中文字添加到 DeepSeek 输入框；无选区时切换侧栏"
+      "description": "将选中文字添加到引用卡片；无选区时切换侧栏"
     }
   },
   "content_scripts": [

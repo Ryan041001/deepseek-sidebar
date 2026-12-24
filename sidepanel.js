@@ -1,110 +1,232 @@
-import { DEEPSEEK_URL } from "./shared.js";
+import { DEEPSEEK_URL, MAX_QUEUE_LENGTH, QUOTE_LIMIT_KEY, quoteLimitOrDefault } from "./shared.js";
 
-// There is intentionally no extension UI: this page is only a full-size iframe.
 const NAMESPACE = "deepseek-sidebar-v1";
+const deepseekOrigin = new URL(DEEPSEEK_URL).origin;
+const noticeSettingKey = "selectionNoticeEnabled";
+const captureSettingKey = "selectionAutoAddEnabled";
 const frame = document.querySelector("#deepseek-frame");
+const pageTitle = document.querySelector("#page-title");
+const pageUrl = document.querySelector("#page-url");
+const settingsMenu = document.querySelector("#settings-menu");
+const captureToggle = document.querySelector("#capture-toggle");
+const noticeToggle = document.querySelector("#notice-toggle");
+const quoteLimitInput = document.querySelector("#quote-limit");
+const clearQuotesButton = document.querySelector("#clear-quotes");
+const quoteCount = document.querySelector("#quote-count");
+quoteLimitInput.max = String(MAX_QUEUE_LENGTH);
+document.querySelector("#quote-cap").textContent = `每窗 1–${MAX_QUEUE_LENGTH} 条`;
 const { id: windowId } = await chrome.windows.getCurrent();
 const token = crypto.randomUUID();
 
 let port;
 let entries = [];
 let bridgeReady = false;
-let editorAvailable = false;
-let inFlight;
-let paused = false;
-let bridgeTimer;
-let pingTimer;
+let portRegistered = false;
+let selectionTabId;
+let frameStarted = false;
+let pageRefreshRevision = 0;
+const settings = { [noticeSettingKey]: true, [captureSettingKey]: true, [QUOTE_LIMIT_KEY]: MAX_QUEUE_LENGTH };
 
-function sendToFrame(message) {
-  frame.contentWindow?.postMessage({ namespace: NAMESPACE, token, ...message }, "https://chat.deepseek.com");
+function startFrame() {
+  if (frameStarted) return;
+  frameStarted = true;
+  frame.src = DEEPSEEK_URL;
 }
 
-function pause(error) {
-  paused = true;
-  // Errors are surfaced on Chrome's extension icon, never inside the sidebar.
-  port?.postMessage({ type: "ERROR", error });
+function showPage(title, url) {
+  pageTitle.textContent = title || "网页信息不可用";
+  pageTitle.title = title || "网页信息不可用";
+  pageUrl.textContent = url || "";
+  pageUrl.title = url || "";
 }
 
-function pingBridge() {
-  clearInterval(pingTimer);
-  sendToFrame({ type: "PING" });
-  // document_idle injection may happen after the iframe's load event.
-  pingTimer = setInterval(() => {
-    if (bridgeReady) clearInterval(pingTimer);
-    else sendToFrame({ type: "PING" });
-  }, 500);
+function setSelectionTab(tabId) {
+  if (portRegistered && port) {
+    port.postMessage({ type: "ACTIVE_TAB", tabId: Number.isInteger(tabId) ? tabId : null });
+  }
 }
 
-function deliver() {
-  if (!port || !editorAvailable || inFlight || paused || !entries.length) return;
-  const entry = entries[0];
-  inFlight = { id: entry.id, awaitingStorage: false };
-  sendToFrame({ type: "APPEND", id: entry.id, text: entry.text });
-  bridgeTimer = setTimeout(() => {
-    if (!inFlight || inFlight.id !== entry.id) return;
-    inFlight = undefined;
-    pause("添加确认超时。请检查输入框：文字已添加时，右键扩展图标清空待添加文字；未添加时选择重试添加。");
-  }, 6000);
+function renderSettings() {
+  for (const [button, key] of [[captureToggle, captureSettingKey], [noticeToggle, noticeSettingKey]]) {
+    const enabled = settings[key] !== false;
+    button.setAttribute("aria-checked", String(enabled));
+    button.title = (enabled ? "关闭" : "开启") + button.getAttribute("aria-label");
+    button.disabled = false;
+  }
+  quoteLimitInput.value = String(quoteLimitOrDefault(settings[QUOTE_LIMIT_KEY]));
+  quoteLimitInput.disabled = false;
+}
+
+function renderClearQuotes() {
+  quoteCount.textContent = `${entries.length} 条`;
+  clearQuotesButton.disabled = !portRegistered || !entries.length;
+  clearQuotesButton.title = entries.length
+    ? "删除当前窗口的全部引用" : "当前没有待删除的引用";
+}
+
+clearQuotesButton.addEventListener("click", () => {
+  if (clearQuotesButton.disabled || !port) return;
+  clearQuotesButton.disabled = true;
+  try {
+    port.postMessage({ type: "CLEAR_QUOTES" });
+  } catch {
+    renderClearQuotes();
+  }
+});
+
+function syncSettings(tabId = selectionTabId) {
+  if (!Number.isInteger(tabId)) return;
+  void chrome.tabs.sendMessage(tabId, {
+    type: "SELECTION_SETTINGS",
+    noticeEnabled: settings[noticeSettingKey] !== false,
+    autoAddEnabled: settings[captureSettingKey] !== false,
+  }).catch(() => {});
+}
+
+function saveSetting(key, value) {
+  void chrome.storage.local.set({ [key]: value }).catch(() => renderSettings());
+}
+
+captureToggle.addEventListener("click", () => saveSetting(captureSettingKey, settings[captureSettingKey] === false));
+noticeToggle.addEventListener("click", () => saveSetting(noticeSettingKey, settings[noticeSettingKey] === false));
+quoteLimitInput.addEventListener("change", () => {
+  const limit = quoteLimitInput.valueAsNumber;
+  if (limit !== quoteLimitOrDefault(limit)) return renderSettings();
+  saveSetting(QUOTE_LIMIT_KEY, limit);
+});
+quoteLimitInput.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") quoteLimitInput.blur();
+});
+settingsMenu.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  settingsMenu.querySelector("summary").focus();
+  settingsMenu.open = false;
+});
+document.addEventListener("pointerdown", (event) => {
+  if (!settingsMenu.contains(event.target)) settingsMenu.open = false;
+});
+window.addEventListener("blur", () => {
+  if (document.activeElement === frame) settingsMenu.open = false;
+});
+
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName !== "local") return;
+  for (const key of Object.keys(settings)) {
+    if (changes[key]) settings[key] = changes[key].newValue;
+  }
+  renderSettings();
+  syncSettings();
+});
+
+async function refreshPageContext() {
+  const revision = ++pageRefreshRevision;
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, windowId });
+    if (revision !== pageRefreshRevision) return;
+    if (!Number.isInteger(tab?.id)) {
+      selectionTabId = undefined;
+      showPage("网页信息不可用", "");
+      setSelectionTab(null);
+      return;
+    }
+    showPage(tab.title || "受保护页面", tab.url || "");
+    if (!/^https?:\/\//i.test(tab.url || "")) {
+      selectionTabId = undefined;
+      setSelectionTab(null);
+      return;
+    }
+    try {
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["selection.js"] });
+      if (revision !== pageRefreshRevision) return;
+      selectionTabId = tab.id;
+      syncSettings(tab.id);
+      setSelectionTab(tab.id);
+    } catch {
+      if (revision !== pageRefreshRevision) return;
+      selectionTabId = undefined;
+      setSelectionTab(null);
+    }
+  } catch {
+    if (revision !== pageRefreshRevision) return;
+    selectionTabId = undefined;
+    showPage("网页信息不可用", "");
+    setSelectionTab(null);
+  }
+}
+
+chrome.tabs.onActivated.addListener(({ windowId: activatedWindowId }) => {
+  if (activatedWindowId === windowId) void refreshPageContext();
+});
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (tab?.windowId === windowId && tab.active &&
+      (changeInfo.status === "complete" || changeInfo.url || changeInfo.title)) {
+    void refreshPageContext();
+  }
+});
+window.addEventListener("pagehide", () => setSelectionTab(null));
+
+function syncQuotes() {
+  if (!bridgeReady) return;
+  frame.contentWindow?.postMessage({ namespace: NAMESPACE, token, type: "SYNC" }, deepseekOrigin);
 }
 
 function connect() {
   port = chrome.runtime.connect({ name: "deepseek-sidebar" });
   port.onMessage.addListener((message) => {
     if (message.type === "RETRY") {
-      paused = false;
-      sendToFrame({ type: "PING" });
-      deliver();
+      syncQuotes();
       return;
     }
     if (message.type !== "STATE") return;
-    entries = message.entries;
-    if (inFlight && !entries.some(({ id }) => id === inFlight.id)) {
-      clearTimeout(bridgeTimer);
-      inFlight = undefined;
+    if (!portRegistered) {
+      portRegistered = true;
+      startFrame();
+      setSelectionTab(selectionTabId);
     }
-    if (!entries.length) paused = false;
-    deliver();
+    entries = Array.isArray(message.entries) ? message.entries : [];
+    renderClearQuotes();
+    syncQuotes();
   });
   port.onDisconnect.addListener(() => {
+    portRegistered = false;
     port = undefined;
+    renderClearQuotes();
     setTimeout(connect, 500);
   });
   port.postMessage({ type: "REGISTER", windowId });
 }
 
 window.addEventListener("message", (event) => {
-  if (event.origin !== "https://chat.deepseek.com" ||
-      event.source !== frame.contentWindow ||
-      event.data?.namespace !== NAMESPACE ||
-      event.data.token !== token) return;
-  const message = event.data;
-  if (message.type === "READY") {
-    bridgeReady = true;
-    editorAvailable = message.editorAvailable === true;
-    deliver();
-  } else if (message.type === "APPEND_RESULT" && inFlight?.id === message.id) {
-    if (message.ok) {
-      inFlight.awaitingStorage = true;
-      port?.postMessage({ type: "ACK", id: message.id });
-    } else {
-      clearTimeout(bridgeTimer);
-      inFlight = undefined;
-      pause(message.error || "未能写入 DeepSeek 输入框。文字已保留，可右键扩展图标重试或清空。");
-    }
-  }
+  if (event.origin !== deepseekOrigin || event.source !== frame.contentWindow ||
+      event.data?.namespace !== NAMESPACE || event.data.type !== "READY") return;
+  bridgeReady = true;
+  syncQuotes();
 });
 
-frame.addEventListener("load", () => {
-  bridgeReady = false;
-  editorAvailable = false;
-  if (inFlight) {
-    clearTimeout(bridgeTimer);
-    inFlight = undefined;
-    pause("添加时官网发生跳转。请先检查输入框，再右键扩展图标重试或清空，避免重复添加。");
+chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  if (sender.id !== chrome.runtime.id || sender.origin !== deepseekOrigin ||
+      message?.namespace !== NAMESPACE || message.token !== token) return;
+  if (message.type === "GET_QUOTES") {
+    respond({ entries: entries.map(({ id, text }) => ({ id, text })) });
+    return;
   }
-  pingBridge();
+  if (message.type === "ERROR" && typeof message.error === "string") {
+    port?.postMessage({ type: "ERROR", error: message.error });
+    return;
+  }
+  const ids = message.type === "QUOTE_REMOVE" ? [message.id] :
+    message.type === "QUOTES_CONSUMED" ? message.ids : null;
+  if (!Array.isArray(ids) || !ids.length || ids.length > MAX_QUEUE_LENGTH ||
+      !ids.every((id) => typeof id === "string" && id.length <= 128)) return;
+  const removed = new Set(ids);
+  entries = entries.filter(({ id }) => !removed.has(id));
+  renderClearQuotes();
+  port?.postMessage(message.type === "QUOTE_REMOVE" ?
+    { type: "REMOVE_QUOTE", id: message.id } : { type: "CONSUME_QUOTES", ids });
 });
 
 connect();
-frame.src = DEEPSEEK_URL;
-pingBridge();
+renderClearQuotes();
+Object.assign(settings, await chrome.storage.local.get(settings).catch(() => ({ [captureSettingKey]: false })));
+renderSettings();
+void refreshPageContext();

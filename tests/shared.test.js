@@ -1,6 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createEmbedRule, normalizeSelection, readActiveSelection } from "../shared.js";
+import { createEmbedRule, normalizeSelection, quoteLimitOrDefault, readActiveSelection } from "../shared.js";
+
+test("quote limit accepts only integers from one through twenty", () => {
+  assert.equal(quoteLimitOrDefault(undefined), 20);
+  assert.equal(quoteLimitOrDefault(20), 20);
+  assert.equal(quoteLimitOrDefault(1), 1);
+  for (const invalid of [0, -1, 21, 1.5, "3", null]) {
+    assert.equal(quoteLimitOrDefault(invalid), 20);
+  }
+});
 
 test("selection validation preserves text and rejects empty/oversized input", () => {
   assert.equal(normalizeSelection("  第一段\n第二段  "), "  第一段\n第二段  ");
